@@ -1,6 +1,6 @@
 {
   "name": "firmti-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Firmti desktop-app voor Windows en macOS",
   "main": "main.js",
   "private": true,
@@ -12,6 +12,13 @@
   "build": {
     "appId": "com.firmti.desktop",
     "productName": "Firmti",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ahmedchakiel",
+        "repo": "firmti-desktop"
+      }
+    ],
     "directories": {
       "buildResources": "build",
       "output": "dist"
@@ -67,5 +74,8 @@
   "devDependencies": {
     "electron": "^41.7.1",
     "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

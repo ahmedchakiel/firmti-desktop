@@ -1,8 +1,14 @@
 const path = require('path');
-const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 
 const APP_URL = 'https://firmti.expo.app';
 const APP_ORIGIN = new URL(APP_URL).origin;
+const DOWNLOAD_SITE_URL = 'https://firmti.com';
+const LATEST_YML_URL =
+  'https://github.com/ahmedchakiel/firmti-desktop/releases/latest/download/latest.yml';
+const GITHUB_LATEST_API_URL =
+  'https://api.github.com/repos/ahmedchakiel/firmti-desktop/releases/latest';
 const OFFLINE_PAGE = path.join(__dirname, 'offline.html');
 
 let mainWindow = null;
@@ -28,6 +34,134 @@ function openExternalSafely(urlString) {
     }
   } catch {
     // Ongeldige URL negeren
+  }
+}
+
+function isNewerVersion(remoteVersion, currentVersion) {
+  const parse = (v) =>
+    String(v || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('.')
+      .map((n) => parseInt(n, 10) || 0);
+  const r = parse(remoteVersion);
+  const c = parse(currentVersion);
+  const len = Math.max(r.length, c.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const rv = r[i] || 0;
+    const cv = c[i] || 0;
+    if (rv > cv) return true;
+    if (rv < cv) return false;
+  }
+  return false;
+}
+
+async function fetchLatestReleaseVersion() {
+  try {
+    const res = await net.fetch(LATEST_YML_URL, {
+      headers: { 'Cache-Control': 'no-cache' },
+    });
+    if (res.ok) {
+      const yml = await res.text();
+      const match = yml.match(/^version:\s*([^\s#]+)/m);
+      if (match && match[1]) {
+        return match[1].trim();
+      }
+    }
+  } catch {
+    // Val terug op GitHub Releases API
+  }
+
+  try {
+    const res = await net.fetch(GITHUB_LATEST_API_URL, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Firmti-Desktop',
+      },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && typeof data.tag_name === 'string') {
+        return data.tag_name.replace(/^v/i, '').trim();
+      }
+    }
+  } catch {
+    // Offline of netwerkfout: stil negeren
+  }
+
+  return null;
+}
+
+function setupAutoUpdater() {
+  if (!app.isPackaged) {
+    return;
+  }
+
+  if (process.platform === 'win32') {
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+
+    autoUpdater.on('update-downloaded', (info) => {
+      const targetWindow =
+        mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const versionSuffix = info && info.version ? ` (v${info.version})` : '';
+
+      dialog
+        .showMessageBox(targetWindow, {
+          type: 'info',
+          title: 'Nieuwe versie beschikbaar',
+          message: `Nieuwe versie beschikbaar${versionSuffix}`,
+          detail:
+            'De update voor Firmti is gedownload en klaar om te installeren.',
+          buttons: ['Nu herstarten en bijwerken', 'Later'],
+          defaultId: 0,
+          cancelId: 1,
+        })
+        .then(({ response }) => {
+          if (response === 0) {
+            autoUpdater.quitAndInstall(false, true);
+          }
+        })
+        .catch(() => {});
+    });
+
+    autoUpdater.on('error', () => {
+      // Stil negeren wanneer gebruiker offline is of GitHub niet bereikbaar is
+    });
+
+    autoUpdater.checkForUpdates().catch(() => {});
+    return;
+  }
+
+  if (process.platform === 'darwin') {
+    // Zonder Apple Developer-handtekening werkt automatisch installeren op macOS niet;
+    // toon een melding met link naar firmti.com zodra er een nieuwere release is.
+    fetchLatestReleaseVersion()
+      .then((remoteVersion) => {
+        if (!remoteVersion || !isNewerVersion(remoteVersion, app.getVersion())) {
+          return;
+        }
+        const targetWindow =
+          mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+
+        return dialog
+          .showMessageBox(targetWindow, {
+            type: 'info',
+            title: 'Nieuwe versie beschikbaar',
+            message: `Nieuwe versie beschikbaar (v${remoteVersion})`,
+            detail:
+              'Er staat een nieuwere versie van Firmti voor Mac klaar op firmti.com.',
+            buttons: ['Downloaden op firmti.com', 'Later'],
+            defaultId: 0,
+            cancelId: 1,
+          })
+          .then(({ response }) => {
+            if (response === 0) {
+              shell.openExternal(DOWNLOAD_SITE_URL);
+            }
+          });
+      })
+      .catch(() => {});
   }
 }
 
@@ -206,6 +340,7 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(() => {
     setupMenu();
     createWindow();
+    setupAutoUpdater();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
